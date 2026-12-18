@@ -172,13 +172,15 @@ footer p{max-width:72ch;margin:0;font-size:13px;color:var(--ink2)}
 
 <script>
 /*
- API contract (Flask main.py implements it):
- GET  /api/health   -> {"status":"ok","models":{"classifier":true,"segmenter":true}}
- POST /api/analyze?conf=0.10   multipart field "file"
+ API contract (main.py, FastAPI):
+ GET  /health   -> {"status":"ok","classifier_loaded":true,"segmentation_loaded":true}
+ POST /predict  multipart: image=<file>, conf=0.10
    -> {"width":720,"height":576,
-       "label":"polyps","confidence":0.93,
+       "label":"polyps","confidence":0.93,                      // classifier, whole frame
        "probs":{"esophagitis":0.01,"normal-cecum":0.02,"normal-pylorus":0.01,"normal-z-line":0.01,"polyps":0.93,"ulcerative-colitis":0.02},
-       "detections":[{"confidence":0.87,"box":[x1,y1,x2,y2],"polygon":[[x,y],...]}]}
+       "detections":[{"confidence":0.87,                          // YOLO-seg
+                      "box":[x1,y1,x2,y2],"polygon":[[x,y],...],
+                      "label":"polyps","label_confidence":0.93}]} // written above the box
  Coordinates are in pixels of the uploaded image.
  URL options: ?api=http://host:port  (API on another origin)   ?demo  (fake output for UI preview)
 */
@@ -243,6 +245,15 @@ el('circle',{cx:50,cy:50,r:42.4,fill:'none',stroke:'rgba(255,255,255,.22)','stro
 const visible = () => S.res ? S.res.detections.filter(d=>d.confidence >= $('#thr').value/100) : [];
 
 /* canvas */
+function tag(key,p,x,y,D,center){
+  const lbl=cname(key)+'  '+pct(p);
+  ctx.font='600 13px Bricolage Grotesque, Vazirmatn, sans-serif';ctx.textBaseline='middle';ctx.textAlign='left';ctx.direction='ltr';
+  const w=ctx.measureText(lbl).width+16,h=22;
+  let X=center?x-w/2:x; X=Math.min(Math.max(X,6),D-w-6);
+  let Y=center?y:y-h-3; if(Y<6)Y=y+3;
+  ctx.fillStyle=(CLASSES[key]&&CLASSES[key].f)?'#C4365A':'#2F7D6D';ctx.fillRect(X,Y,w,h);
+  ctx.fillStyle='#fff';ctx.fillText(lbl,X+8,Y+h/2+.5);
+}
 function draw(){
   const D = cv.clientWidth, dpr = window.devicePixelRatio||1;
   cv.width = D*dpr; cv.height = D*dpr; ctx.setTransform(dpr,0,0,dpr,0,0);
@@ -253,7 +264,9 @@ function draw(){
   if(!S.res || !$('#ovl').checked) return;
   const a = $('#opa').value/100;
   const sx = S.w/(S.res.width||S.w), sy = S.h/(S.res.height||S.h);
-  visible().forEach(d=>{
+  const vv=visible();
+  if(!vv.length&&S.res.label) tag(S.res.label,S.res.confidence,D/2,D*.1,D,true);
+  vv.forEach(d=>{
     if(d.polygon&&d.polygon.length){
       ctx.beginPath();d.polygon.forEach(([x,y],i)=>{const X=ox+x*sx*k,Y=oy+y*sy*k;i?ctx.lineTo(X,Y):ctx.moveTo(X,Y)});ctx.closePath();
       ctx.fillStyle=`rgba(43,245,181,${a})`;ctx.fill();ctx.lineWidth=2;ctx.lineJoin='round';ctx.strokeStyle='#2BF5B5';ctx.stroke();
@@ -261,8 +274,7 @@ function draw(){
     if(d.box){const [x1,y1,x2,y2]=d.box,L=12;const X1=ox+x1*sx*k,Y1=oy+y1*sy*k,X2=ox+x2*sx*k,Y2=oy+y2*sy*k;
       ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.beginPath();
       [[X1,Y1,1,1],[X2,Y1,-1,1],[X1,Y2,1,-1],[X2,Y2,-1,-1]].forEach(([x,y,u,v])=>{ctx.moveTo(x+u*L,y);ctx.lineTo(x,y);ctx.lineTo(x,y+v*L)});ctx.stroke();
-      const lbl=pct(d.confidence);ctx.font='600 12px Bricolage Grotesque, Vazirmatn, sans-serif';const w=ctx.measureText(lbl).width+10;
-      ctx.fillStyle='#0F3532';ctx.fillRect(X1,Y1-20,w,18);ctx.fillStyle='#fff';ctx.textBaseline='middle';ctx.fillText(lbl,X1+5,Y1-11);}
+      const key=d.label||S.res.label; if(key) tag(key,d.label_confidence??S.res.confidence,X1,Y1,D);}
   });
 }
 
@@ -311,15 +323,15 @@ function demoResult(){
   const cx=S.w*.62,cy=S.h*.57,poly=[];for(let i=0;i<28;i++){const a=i/28*Math.PI*2,w=1+.12*Math.sin(a*3);poly.push([Math.round(cx+Math.cos(a)*S.w*.13*w),Math.round(cy+Math.sin(a)*S.h*.12*w)])}
   return {width:S.w,height:S.h,label:'polyps',confidence:.87,
     probs:{'polyps':.87,'normal-cecum':.05,'ulcerative-colitis':.03,'esophagitis':.02,'normal-z-line':.02,'normal-pylorus':.01},
-    detections:[{confidence:.81,box:[Math.round(cx-S.w*.13),Math.round(cy-S.h*.12),Math.round(cx+S.w*.13),Math.round(cy+S.h*.12)],polygon:poly}]};
+    detections:[{confidence:.81,label:'polyps',label_confidence:.87,box:[Math.round(cx-S.w*.13),Math.round(cy-S.h*.12),Math.round(cx+S.w*.13),Math.round(cy+S.h*.12)],polygon:poly}]};
 }
 async function analyze(file){
   S.busy=true;S.err=null;S.res=null;render();
   try{
     if(DEMO){await new Promise(r=>setTimeout(r,1000));S.res=demoResult()}
     else{
-      const fd=new FormData();fd.append('file',file);
-      const r=await fetch(`${API}/api/analyze?conf=0.10`,{method:'POST',body:fd});
+      const fd=new FormData();fd.append('image',file);fd.append('conf','0.10');
+      const r=await fetch(`${API}/predict`,{method:'POST',body:fd});
       if(!r.ok) throw {code:r.status};
       S.res=await r.json(); S.res.detections=S.res.detections||[];
       S.health='on';
@@ -343,7 +355,7 @@ function reset(){S.img=null;S.res=null;S.err=null;S.name='';$('#file').value='';
 async function health(){
   S.health='chk';render();
   try{const c=new AbortController();setTimeout(()=>c.abort(),3000);
-    const r=await fetch(`${API}/api/health`,{signal:c.signal});S.health=r.ok?'on':'off'}catch(e){S.health='off'}
+    const r=await fetch(`${API}/health`,{signal:c.signal});S.health=r.ok?'on':'off'}catch(e){S.health='off'}
   render();
 }
 
