@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StomaScope</title>
+<meta name="description" content="Upload an endoscopy image and get a six-class classification and a polyp segmentation mask.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,700&family=Vazirmatn:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ground:#E4ECE7; --ink:#10302E; --ink2:#4A6562; --rule:#B6C8C1;
+  --bezel:#0F3532; --screen:#071714; --mask:#2BF5B5;
+  --find:#C4365A; --ok:#2F7D6D; --warn:#8F5A06;
+  --font:"Bricolage Grotesque","Vazirmatn",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--ground);color:var(--ink);font:400 15px/1.55 var(--font);font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 24px}
+
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 0;border-bottom:1px solid var(--rule)}
+.brand{display:flex;align-items:center;gap:10px;font-size:21px;font-weight:700;letter-spacing:-.01em}
+.tools{display:flex;align-items:center;gap:18px}
+.link{background:none;border:0;padding:4px 0;cursor:pointer;display:inline-flex;align-items:center;gap:8px;border-bottom:1px solid transparent}
+.link:hover{border-bottom-color:currentColor}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--ink2)}
+.dot.on{background:var(--ok)} .dot.off{background:var(--find)} .dot.demo{background:var(--warn)}
+
+main{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:56px;padding:40px 0 28px;align-items:start}
+
+/* the scope */
+.scope{position:relative;width:100%;max-width:620px;aspect-ratio:1;margin-inline:auto}
+.bezel{position:absolute;inset:0;width:100%;height:100%}
+.viewport{position:absolute;inset:8%;border-radius:50%;overflow:hidden;background:var(--screen)}
+.viewport canvas{display:block;width:100%;height:100%}
+.drop{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:10px;padding:14%;text-align:center;color:#D5E8E1;cursor:pointer;
+  background:repeating-radial-gradient(circle at center,transparent 0 34px,rgba(255,255,255,.055) 34px 35px)}
+.drop strong{font-size:21px;font-weight:600;line-height:1.25}
+.drop small{font-size:14px;color:#8FB0A7}
+.drop .pick{margin-top:8px;padding:9px 18px;border:1px solid #6FA597;border-radius:2px;background:transparent;color:#D5E8E1;cursor:pointer}
+.drop:hover .pick,.drop.over .pick{background:#D5E8E1;color:var(--screen)}
+.drop.over{background-color:rgba(43,245,181,.12)}
+.sweep{position:absolute;inset:0;display:none;background:conic-gradient(from 0deg,transparent 0 290deg,rgba(43,245,181,.4) 360deg);animation:spin 1.3s linear infinite}
+.busy .sweep{display:block}
+.busytxt{position:absolute;inset:auto 0 9%;text-align:center;color:#D5E8E1;display:none;font-weight:600}
+.busy .busytxt{display:block}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.sweep{animation:none;opacity:.55}}
+.under{display:flex;justify-content:center;align-items:center;gap:20px;min-height:34px;margin-top:14px;color:var(--ink2)}
+.under[hidden]{display:none}
+.fname{max-width:26ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* report */
+.sec{padding:24px 0;border-top:1px solid var(--rule)}
+.sec:first-child{border-top:0;padding-top:0}
+h2,h3{margin:0}
+.top{font-size:clamp(34px,4.6vw,54px);line-height:1.04;font-weight:600;letter-spacing:-.02em}
+.top small{font-size:.5em;font-weight:400;color:var(--ink2);letter-spacing:0;margin-inline-start:.4em}
+.top.find{color:var(--find)}
+h3{font-size:17px;font-weight:600;margin-bottom:12px}
+.muted{color:var(--ink2);margin:0}
+.warn{color:var(--warn);margin:8px 0 0}
+.demo{margin:0 0 14px;padding:8px 12px;border-inline-start:4px solid var(--warn);background:rgba(143,90,6,.1)}
+.err{margin:0;padding:10px 14px;border-inline-start:4px solid var(--find);background:rgba(196,54,90,.09)}
+.legend{font-size:13px;color:var(--ink2);margin:14px 0 8px}
+.ledger{list-style:none;margin:0;padding:0}
+.ledger li{display:grid;grid-template-columns:9.6em 1fr 3.6em;align-items:center;gap:14px;padding:7px 0}
+.ledger .bar{height:6px;background:rgba(16,48,46,.1);border-radius:1px}
+.ledger .bar i{display:block;height:100%;background:var(--ok);opacity:.6}
+.ledger .f .bar i{background:var(--find)}
+.ledger .top-row{font-weight:600}
+.ledger .top-row .bar i{opacity:1}
+.ledger .p{text-align:end}
+.ctrl{display:grid;grid-template-columns:auto 1fr 3.4em;gap:14px;align-items:center;padding:5px 0}
+.ctrl.one{grid-template-columns:auto}
+.ctrl input[type=range]{width:100%;accent-color:var(--ink)}
+.ctrl input[type=checkbox]{width:18px;height:18px;accent-color:var(--ink);margin:0}
+.ctrl label{display:flex;gap:10px;align-items:center}
+.ctrl output{text-align:end}
+.dets{list-style:none;margin:14px 0 0;padding:0}
+.dets li{display:flex;justify-content:space-between;gap:16px;padding:9px 0;border-top:1px solid var(--rule)}
+.dets .sub{display:block;font-size:13px;color:var(--ink2)}
+.note{font-size:13px;color:var(--ink2);margin:12px 0 0}
+details{border-top:1px solid var(--rule);padding:14px 0}
+summary{cursor:pointer;font-weight:600}
+pre{margin:12px 0 0;padding:12px;background:var(--bezel);color:#CFE6DE;border-radius:2px;overflow:auto;max-height:260px;font-size:12.5px;direction:ltr;text-align:left}
+.row{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+.row input[type=text]{flex:1;min-width:200px;padding:9px 12px;border:1px solid var(--rule);border-radius:2px;background:#F4F8F5;direction:ltr}
+.row button{padding:9px 14px;border:1px solid var(--ink);border-radius:2px;background:transparent;cursor:pointer}
+.row button:hover{background:var(--ink);color:var(--ground)}
+footer{border-top:1px solid var(--rule);padding:20px 0 40px}
+footer p{max-width:72ch;margin:0;font-size:13px;color:var(--ink2)}
+
+@media (max-width:900px){main{grid-template-columns:1fr;gap:32px}.ledger li{grid-template-columns:8em 1fr 3.4em}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="brand">
+    <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M10 2 V7 C10 9 8 10 7 12 C4 16 6 23 13 24 C19 25 24 21 23 17 C22.5 14.5 20 14 18 13 C15.5 12 15 10 15 7 V4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="13" cy="19" r="2.6" fill="var(--find)"/></svg>
+    StomaScope
+  </div>
+  <div class="tools">
+    <button class="link" id="statBtn" type="button"><span class="dot" id="dot"></span><span id="stat"></span></button>
+    <button class="link" id="langBtn" type="button" lang="fa">فارسی</button>
+  </div>
+</header>
+
+<main>
+  <section aria-label="Image">
+    <div class="scope" id="scope">
+      <svg class="bezel" id="bezel" viewBox="0 0 100 100" aria-hidden="true"></svg>
+      <div class="viewport" id="viewport">
+        <canvas id="cv"></canvas>
+        <div class="drop" id="drop" role="button" tabindex="0">
+          <strong data-i18n="dropTitle"></strong>
+          <small data-i18n="dropSub"></small>
+          <span class="pick" data-i18n="choose"></span>
+        </div>
+        <div class="sweep"></div>
+        <div class="busytxt" data-i18n="busy"></div>
+      </div>
+    </div>
+    <div class="under" id="under" hidden>
+      <span class="fname" id="fname"></span>
+      <button class="link" id="again" type="button" data-i18n="again"></button>
+    </div>
+    <input type="file" id="file" accept="image/jpeg,image/png" hidden>
+  </section>
+
+  <section class="report" aria-label="Results" aria-live="polite">
+    <div class="sec" id="s-find">
+      <p class="muted" id="emptyMsg" data-i18n="empty"></p>
+      <p class="err" id="errMsg" role="alert" hidden></p>
+      <div id="resBox" hidden>
+        <p class="demo" id="demoBadge" data-i18n="demoBadge" hidden></p>
+        <h2 class="top" id="topLabel"></h2>
+        <p class="warn" id="lowNote" data-i18n="low" hidden></p>
+        <p class="legend" data-i18n="legend"></p>
+        <ol class="ledger" id="ledger"></ol>
+      </div>
+    </div>
+
+    <div class="sec" id="s-seg" hidden>
+      <h3 data-i18n="seg"></h3>
+      <div class="ctrl one"><label><input type="checkbox" id="ovl" checked><span data-i18n="overlay"></span></label></div>
+      <div class="ctrl"><label for="opa" data-i18n="opacity"></label><input type="range" id="opa" min="0" max="100" value="35"><output id="opaV"></output></div>
+      <div class="ctrl"><label for="thr" data-i18n="thr"></label><input type="range" id="thr" min="10" max="95" value="25"><output id="thrV"></output></div>
+      <ul class="dets" id="dets"></ul>
+      <p class="note" id="noneMsg" hidden></p>
+          </div>
+
+    <details id="rawD" hidden><summary data-i18n="raw"></summary><pre id="raw"></pre></details>
+    <details id="connD">
+      <summary data-i18n="conn"></summary>
+      <div class="row">
+        <input type="text" id="apiUrl" aria-label="API" placeholder="http://127.0.0.1:5000">
+        <button type="button" id="check" data-i18n="check"></button>
+        <button type="button" id="demoBtn" data-i18n="demo"></button>
+      </div>
+    </details>
+  </section>
+</main>
+
+<footer><p data-i18n="about"></p></footer>
+</div>
+
+<script>
+/*
+ API contract (Flask main.py implements it):
+ GET  /api/health   -> {"status":"ok","models":{"classifier":true,"segmenter":true}}
+ POST /api/analyze?conf=0.10   multipart field "file"
+   -> {"width":720,"height":576,
+       "label":"polyps","confidence":0.93,
+       "probs":{"esophagitis":0.01,"normal-cecum":0.02,"normal-pylorus":0.01,"normal-z-line":0.01,"polyps":0.93,"ulcerative-colitis":0.02},
+       "detections":[{"confidence":0.87,"box":[x1,y1,x2,y2],"polygon":[[x,y],...]}]}
+ Coordinates are in pixels of the uploaded image.
+ URL options: ?api=http://host:port  (API on another origin)   ?demo  (fake output for UI preview)
+*/
+(() => {
+const $ = s => document.querySelector(s);
+const params = new URLSearchParams(location.search);
+const store = {get:k=>{try{return localStorage.getItem(k)}catch(e){return null}}, set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+let API = (params.get('api') || store.get('stoma_api') || '').replace(/\/$/, '');
+let DEMO = params.has('demo');
+let lang = store.get('stoma_lang') || 'en';
+const MAX = 15 * 1024 * 1024;
+
+const CLASSES = {
+  'esophagitis':{f:1,en:'Esophagitis',fa:'ازوفاژیت'},
+  'normal-cecum':{f:0,en:'Normal cecum',fa:'سکوم طبیعی'},
+  'normal-pylorus':{f:0,en:'Normal pylorus',fa:'پیلور طبیعی'},
+  'normal-z-line':{f:0,en:'Normal Z-line',fa:'خط Z طبیعی'},
+  'polyps':{f:1,en:'Polyp',fa:'پولیپ'},
+  'ulcerative-colitis':{f:1,en:'Ulcerative colitis',fa:'کولیت اولسراتیو'}
+};
+const T = {
+  en:{dropTitle:'Drop an endoscopy image',dropSub:'JPG or PNG, up to 15 MB',choose:'Choose file',busy:'Analysing',again:'Analyse another image',
+    empty:'Results appear here once you add an image.',legend:'Rose bars are findings, green bars are normal anatomy.',
+    seg:'Segmentation',overlay:'Show overlay',opacity:'Mask opacity',thr:'Minimum confidence',
+    none:'No polyp above {t} confidence.',
+    raw:'Raw API response',conn:'Connection',check:'Check connection',demo:'Preview with demo output',
+    demoBadge:'Demo output. These numbers did not come from the models.',low:'Low confidence. Treat this result as uncertain.',
+    about:'Classifier: EfficientNetB3 on six Kvasir classes, 85% test accuracy. Segmenter: YOLO11n-seg for polyps, 0.94 mask mAP50. The classifier always picks one of its six classes, even for images outside them. Research prototype, not for diagnosis.',
+    on:'API online',off:'API offline',chk:'Checking API',demoS:'Demo mode',
+    eOff:'Cannot reach the API at {url}. Start it with python main.py, or set the address under Connection.',
+    eBig:'That file is over 15 MB.',eType:'Choose a JPG or PNG image.',eSrv:'The API returned an error ({code}). Check the server log.',
+    covers:'covers {p} of the frame',poly:'Polyp {n}',lang:'فارسی'},
+  fa:{dropTitle:'تصویر آندوسکوپی را اینجا رها کنید',dropSub:'JPG یا PNG، حداکثر ۱۵ مگابایت',choose:'انتخاب فایل',busy:'در حال تحلیل',again:'تحلیل تصویر دیگر',
+    empty:'پس از افزودن تصویر، نتیجه اینجا نمایش داده می‌شود.',legend:'نوار قرمز یعنی یافته غیرطبیعی و نوار سبز یعنی آناتومی طبیعی.',
+    seg:'قطعه‌بندی',overlay:'نمایش ماسک',opacity:'شفافیت ماسک',thr:'حداقل اطمینان',
+    none:'هیچ پولیپی با اطمینان بالای {t} پیدا نشد.',
+    raw:'پاسخ خام API',conn:'اتصال',check:'بررسی اتصال',demo:'پیش‌نمایش با خروجی نمونه',
+    demoBadge:'خروجی نمونه؛ این اعداد از مدل‌ها نیامده‌اند.',low:'اطمینان پایین است؛ این نتیجه را قطعی ندانید.',
+    about:'طبقه‌بند: EfficientNetB3 روی شش کلاس Kvasir با دقت ۸۵٪ روی داده آزمون. قطعه‌بند: YOLO11n-seg برای پولیپ با mAP50 ماسک ۰٫۹۴. طبقه‌بند همیشه یکی از همین شش کلاس را برمی‌گزیند، حتی برای تصویری خارج از آن‌ها. نمونه پژوهشی است و برای تشخیص پزشکی نیست.',
+    on:'API فعال',off:'API در دسترس نیست',chk:'در حال بررسی API',demoS:'حالت نمونه',
+    eOff:'اتصال به API در {url} برقرار نشد. سرور را با python main.py اجرا کنید یا آدرس را در بخش اتصال تنظیم کنید.',
+    eBig:'حجم فایل بیشتر از ۱۵ مگابایت است.',eType:'یک تصویر JPG یا PNG انتخاب کنید.',eSrv:'API خطا برگرداند ({code}). لاگ سرور را بررسی کنید.',
+    covers:'{p} از کادر',poly:'پولیپ {n}',lang:'English'}
+};
+const t = (k, v={}) => (T[lang][k] || k).replace(/\{(\w+)\}/g, (_, x) => v[x]);
+const pct = (v, d=0) => new Intl.NumberFormat(lang, {style:'percent', maximumFractionDigits:d}).format(v);
+const num = n => new Intl.NumberFormat(lang).format(n);
+const cname = k => (CLASSES[k] ? CLASSES[k][lang] : k);
+
+const S = {img:null, w:0, h:0, res:null, busy:false, err:null, name:'', health:'chk'};
+const cv = $('#cv'), ctx = cv.getContext('2d');
+
+/* bezel: plain scope ring */
+const NS = 'http://www.w3.org/2000/svg';
+const bz = $('#bezel');
+function el(tag, attrs){const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);bz.appendChild(e);return e}
+el('circle',{cx:50,cy:50,r:50,fill:'#0F3532'});
+el('circle',{cx:50,cy:50,r:46,fill:'none',stroke:'rgba(255,255,255,.14)','stroke-width':.4});
+el('circle',{cx:50,cy:50,r:42.4,fill:'none',stroke:'rgba(255,255,255,.22)','stroke-width':.3});
+
+/* geometry helpers */
+const visible = () => S.res ? S.res.detections.filter(d=>d.confidence >= $('#thr').value/100) : [];
+
+/* canvas */
+function draw(){
+  const D = cv.clientWidth, dpr = window.devicePixelRatio||1;
+  cv.width = D*dpr; cv.height = D*dpr; ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.fillStyle='#071714'; ctx.fillRect(0,0,D,D);
+  if(!S.img) return;
+  const k = D/Math.hypot(S.w,S.h)*1.04, ox=(D-S.w*k)/2, oy=(D-S.h*k)/2;
+  ctx.drawImage(S.img,ox,oy,S.w*k,S.h*k);
+  if(!S.res || !$('#ovl').checked) return;
+  const a = $('#opa').value/100;
+  const sx = S.w/(S.res.width||S.w), sy = S.h/(S.res.height||S.h);
+  visible().forEach(d=>{
+    if(d.polygon&&d.polygon.length){
+      ctx.beginPath();d.polygon.forEach(([x,y],i)=>{const X=ox+x*sx*k,Y=oy+y*sy*k;i?ctx.lineTo(X,Y):ctx.moveTo(X,Y)});ctx.closePath();
+      ctx.fillStyle=`rgba(43,245,181,${a})`;ctx.fill();ctx.lineWidth=2;ctx.lineJoin='round';ctx.strokeStyle='#2BF5B5';ctx.stroke();
+    }
+    if(d.box){const [x1,y1,x2,y2]=d.box,L=12;const X1=ox+x1*sx*k,Y1=oy+y1*sy*k,X2=ox+x2*sx*k,Y2=oy+y2*sy*k;
+      ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.beginPath();
+      [[X1,Y1,1,1],[X2,Y1,-1,1],[X1,Y2,1,-1],[X2,Y2,-1,-1]].forEach(([x,y,u,v])=>{ctx.moveTo(x+u*L,y);ctx.lineTo(x,y);ctx.lineTo(x,y+v*L)});ctx.stroke();
+      const lbl=pct(d.confidence);ctx.font='600 12px Bricolage Grotesque, Vazirmatn, sans-serif';const w=ctx.measureText(lbl).width+10;
+      ctx.fillStyle='#0F3532';ctx.fillRect(X1,Y1-20,w,18);ctx.fillStyle='#fff';ctx.textBaseline='middle';ctx.fillText(lbl,X1+5,Y1-11);}
+  });
+}
+
+/* report */
+function render(){
+  document.documentElement.lang = lang; document.documentElement.dir = lang==='fa'?'rtl':'ltr';
+  document.querySelectorAll('[data-i18n]').forEach(n=>n.textContent=t(n.dataset.i18n));
+  $('#langBtn').textContent = t('lang');
+  $('#opaV').textContent = pct($('#opa').value/100); $('#thrV').textContent = pct($('#thr').value/100);
+  const st = DEMO?'demoS':S.health; $('#stat').textContent = t(st);
+  $('#dot').className = 'dot '+(DEMO?'demo':S.health==='on'?'on':S.health==='off'?'off':'');
+  $('#apiUrl').value = API;
+
+  const has = !!S.res;
+  $('#emptyMsg').hidden = has || !!S.err || S.busy;
+  $('#errMsg').hidden = !S.err; if(S.err) $('#errMsg').textContent = t(S.err.k, S.err.v);
+  $('#resBox').hidden = !has; $('#s-seg').hidden = !has; $('#rawD').hidden = !has;
+  $('#drop').hidden = !!S.img; $('#under').hidden = !S.img; $('#fname').textContent = S.name;
+  $('#scope').classList.toggle('busy', S.busy);
+  if(!has){ draw(); return; }
+
+  const probs = S.res.probs||{}, ent = Object.entries(probs).sort((a,b)=>b[1]-a[1]);
+  const topK = S.res.label || (ent[0]&&ent[0][0]), topP = S.res.confidence ?? probs[topK] ?? 0;
+  const h = $('#topLabel'); h.className = 'top'+(CLASSES[topK]&&CLASSES[topK].f?' find':'');
+  h.textContent = cname(topK); const sm=document.createElement('small'); sm.textContent=pct(topP); h.appendChild(sm);
+  $('#lowNote').hidden = topP>=0.6; $('#demoBadge').hidden = !DEMO;
+  const L = $('#ledger'); L.innerHTML='';
+  ent.forEach(([k,v],i)=>{const li=document.createElement('li');li.className=(CLASSES[k]&&CLASSES[k].f?'f ':'')+(i===0?'top-row':'');
+    const n=document.createElement('span');n.textContent=cname(k);
+    const b=document.createElement('span');b.className='bar';const f=document.createElement('i');f.style.width=(v*100)+'%';b.appendChild(f);
+    const p=document.createElement('span');p.className='p';p.textContent=pct(v);li.append(n,b,p);L.appendChild(li)});
+
+  const vis = visible(), D = $('#dets'); D.innerHTML='';
+  vis.forEach((d,i)=>{const fr=d.polygon?area(d.polygon)/(S.res.width*S.res.height||S.w*S.h):null;
+    const li=document.createElement('li'),a=document.createElement('span'),b=document.createElement('span');
+    a.textContent=t('poly',{n:num(i+1)});const s=document.createElement('span');s.className='sub';
+    s.textContent=fr!=null?t('covers',{p:pct(fr,1)}):'';a.appendChild(s);
+    b.textContent=pct(d.confidence);li.append(a,b);D.appendChild(li)});
+  $('#noneMsg').hidden = vis.length>0; $('#noneMsg').textContent = t('none',{t:pct($('#thr').value/100)});
+  $('#raw').textContent = JSON.stringify(S.res,null,1).slice(0,6000);
+  draw();
+}
+
+/* analysis */
+function demoResult(){
+  const cx=S.w*.62,cy=S.h*.57,poly=[];for(let i=0;i<28;i++){const a=i/28*Math.PI*2,w=1+.12*Math.sin(a*3);poly.push([Math.round(cx+Math.cos(a)*S.w*.13*w),Math.round(cy+Math.sin(a)*S.h*.12*w)])}
+  return {width:S.w,height:S.h,label:'polyps',confidence:.87,
+    probs:{'polyps':.87,'normal-cecum':.05,'ulcerative-colitis':.03,'esophagitis':.02,'normal-z-line':.02,'normal-pylorus':.01},
+    detections:[{confidence:.81,box:[Math.round(cx-S.w*.13),Math.round(cy-S.h*.12),Math.round(cx+S.w*.13),Math.round(cy+S.h*.12)],polygon:poly}]};
+}
+async function analyze(file){
+  S.busy=true;S.err=null;S.res=null;render();
+  try{
+    if(DEMO){await new Promise(r=>setTimeout(r,1000));S.res=demoResult()}
+    else{
+      const fd=new FormData();fd.append('file',file);
+      const r=await fetch(`${API}/api/analyze?conf=0.10`,{method:'POST',body:fd});
+      if(!r.ok) throw {code:r.status};
+      S.res=await r.json(); S.res.detections=S.res.detections||[];
+      S.health='on';
+    }
+  }catch(e){
+    if(e&&e.code) S.err={k:'eSrv',v:{code:e.code}};
+    else {S.err={k:'eOff',v:{url:API||location.origin}};S.health='off'}
+  }
+  S.busy=false;render();
+}
+function handle(file){
+  if(!file) return;
+  if(!/^image\/(jpeg|png)$/.test(file.type)){S.err={k:'eType'};render();return}
+  if(file.size>MAX){S.err={k:'eBig'};render();return}
+  const im=new Image();
+  im.onload=()=>{S.img=im;S.w=im.naturalWidth;S.h=im.naturalHeight;S.name=file.name||'image';analyze(file)};
+  im.src=URL.createObjectURL(file);
+}
+function reset(){S.img=null;S.res=null;S.err=null;S.name='';$('#file').value='';render()}
+
+async function health(){
+  S.health='chk';render();
+  try{const c=new AbortController();setTimeout(()=>c.abort(),3000);
+    const r=await fetch(`${API}/api/health`,{signal:c.signal});S.health=r.ok?'on':'off'}catch(e){S.health='off'}
+  render();
+}
+
+/* events */
+const drop=$('#drop'),file=$('#file'),scope=$('#scope');
+drop.addEventListener('click',()=>file.click());
+drop.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();file.click()}});
+file.addEventListener('change',()=>handle(file.files[0]));
+['dragenter','dragover'].forEach(n=>scope.addEventListener(n,e=>{e.preventDefault();drop.classList.add('over')}));
+['dragleave','drop'].forEach(n=>scope.addEventListener(n,e=>{e.preventDefault();drop.classList.remove('over')}));
+scope.addEventListener('drop',e=>handle(e.dataTransfer.files[0]));
+window.addEventListener('paste',e=>{const f=[...(e.clipboardData?.files||[])][0];if(f)handle(f)});
+$('#again').addEventListener('click',reset);
+['ovl','opa','thr'].forEach(id=>$('#'+id).addEventListener('input',render));
+$('#langBtn').addEventListener('click',()=>{lang=lang==='en'?'fa':'en';store.set('stoma_lang',lang);render()});
+$('#statBtn').addEventListener('click',()=>{const d=$('#connD');d.open=true;$('#apiUrl').focus()});
+$('#check').addEventListener('click',()=>{API=$('#apiUrl').value.trim().replace(/\/$/,'');store.set('stoma_api',API);DEMO=false;health()});
+$('#demoBtn').addEventListener('click',()=>{DEMO=true;S.err=null;render()});
+window.addEventListener('resize',draw);
+
+render();
+if(!DEMO) health();
+})();
+</script>
+</body>
+</html>
