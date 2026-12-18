@@ -189,7 +189,11 @@ def start_in_colab(port: int = 8000):
         raise RuntimeError("The server did not start; check the output above.")
     print("Server is ready:", requests.get(base + "/health").json())
 
-    from google.colab import output
+    try:
+        from google.colab import output
+    except ImportError:  # plain Jupyter, not Colab
+        print(f"Open in your browser: http://127.0.0.1:{port}")
+        return
     try:
         output.serve_kernel_port_as_window(port, path="/", anchor_text="Open StomaScope in a new tab (click here)")
         output.serve_kernel_port_as_iframe(port, path="/", height=1000)
@@ -199,6 +203,19 @@ def start_in_colab(port: int = 8000):
         print("Open this address manually:", eval_js(f"google.colab.kernel.proxyPort({port})"))
 
 
+def _in_running_loop() -> bool:
+    """True inside Colab / Jupyter, where an asyncio loop is already running."""
+    import asyncio
+    try:
+        asyncio.get_running_loop()
+        return True
+    except RuntimeError:
+        return False
+
+
 if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    if _in_running_loop():
+        start_in_colab()  # notebook: run the server in a background thread
+    else:
+        import uvicorn
+        uvicorn.run(app, host="127.0.0.1", port=8000)
