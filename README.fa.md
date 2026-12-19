@@ -319,7 +319,7 @@ python main.py
 ```python
 !git clone https://github.com/ali-119/StomaScope.git
 %cd StomaScope
-!pip install -q -r requirements.txt
+!pip install -q ultralytics
 
 import main
 main.start_in_colab()
