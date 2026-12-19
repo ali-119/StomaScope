@@ -284,7 +284,7 @@ Then open `http://127.0.0.1:8000` in a browser.
 ```python
 !git clone https://github.com/ali-119/StomaScope.git
 %cd StomaScope
-!pip install -q -r requirements.txt
+!pip install -q ultralytics
 
 import main
 main.start_in_colab()
